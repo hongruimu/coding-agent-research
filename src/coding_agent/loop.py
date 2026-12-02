@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -18,12 +19,34 @@ class StopReason(StrEnum):
 
 
 class StepLimitExceededError(RuntimeError):
-    """Raised when the loop would make a model call beyond ``max_steps``."""
+    """Raised when the loop would make a model call beyond ``max_steps``.
 
-    def __init__(self, *, max_steps: int, steps: int) -> None:
+    ``messages`` carries the full loop history at the point the budget was hit,
+    so callers can still record a partial trajectory.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_steps: int,
+        steps: int,
+        messages: tuple[Message, ...] = (),
+    ) -> None:
         super().__init__(f"step limit exceeded after {steps} step(s) (max_steps={max_steps})")
         self.max_steps = max_steps
         self.steps = steps
+        self.messages = messages
+
+
+class TaskCancelledError(RuntimeError):
+    """Raised when the loop observes the cancel signal between rounds.
+
+    ``messages`` carries the full loop history at the point of cancellation.
+    """
+
+    def __init__(self, *, messages: tuple[Message, ...] = ()) -> None:
+        super().__init__("task cancelled")
+        self.messages = messages
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +70,7 @@ def run(
     messages: Sequence[Message],
     *,
     max_steps: int,
+    cancel: threading.Event | None = None,
 ) -> LoopResult:
     """Run the model-tool loop until the model returns a final answer.
 
@@ -54,9 +78,11 @@ def run(
     them one by one in order, feeding each result back before the next round.
     A step is one model call; ``max_steps`` bounds the number of steps. When the
     loop would make a call beyond the budget, it raises ``StepLimitExceededError``
-    after the tools requested by the last allowed step have executed. Protocol
-    errors, tool-not-found and parameter errors from the registry, and model
-    exceptions propagate to the caller.
+    after the tools requested by the last allowed step have executed. When
+    ``cancel`` is set, the loop raises ``TaskCancelledError`` before the next
+    model call or after the next tool result. Protocol errors, tool-not-found
+    and parameter errors from the registry, and model exceptions propagate to
+    the caller.
     """
 
     if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 1:
@@ -65,8 +91,12 @@ def run(
     history = list(messages)
     steps = 0
     while True:
+        if cancel is not None and cancel.is_set():
+            raise TaskCancelledError(messages=tuple(history))
         if steps >= max_steps:
-            raise StepLimitExceededError(max_steps=max_steps, steps=steps)
+            raise StepLimitExceededError(
+                max_steps=max_steps, steps=steps, messages=tuple(history)
+            )
         validate_message_history(history)
         response = model.respond(history)
         steps += 1
@@ -80,7 +110,9 @@ def run(
             )
 
         for tool_call in response.tool_calls:
+            if cancel is not None and cancel.is_set():
+                raise TaskCancelledError(messages=tuple(history))
             history.append(registry.execute(tool_call).to_message())
 
 
-__all__ = ["LoopResult", "StepLimitExceededError", "StopReason", "run"]
+__all__ = ["LoopResult", "StepLimitExceededError", "StopReason", "TaskCancelledError", "run"]

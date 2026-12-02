@@ -12,7 +12,7 @@ import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import NoneType
-from typing import get_args, get_type_hints
+from typing import get_args, get_origin, get_type_hints
 
 from coding_agent.protocol import ProtocolValidationError, ToolCall, ToolResult
 
@@ -42,12 +42,17 @@ class ToolParameterError(ProtocolValidationError):
 
 @dataclass(frozen=True, slots=True)
 class ToolParameter:
-    """One parameter in a tool's input schema, derived from its signature."""
+    """One parameter in a tool's input schema, derived from its signature.
+
+    ``type`` is a scalar type or ``list``; ``element_type`` is the element type
+    when ``type`` is ``list`` (currently only ``str``), else ``None``.
+    """
 
     name: str
     type: type
     required: bool = True
     nullable: bool = False
+    element_type: type | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,25 +71,38 @@ class Tool:
     schema: ToolSchema
 
 
-def _resolve_scalar(name: str, resolved: object) -> tuple[type, bool]:
-    """Return ``(inner_type, nullable)`` for one resolved annotation, or raise.
+def _resolve_scalar(name: str, resolved: object) -> tuple[type, bool, type | None]:
+    """Return ``(inner_type, nullable, element_type)`` for one resolved annotation.
 
     ``resolved`` comes from ``typing.get_type_hints`` with ``Annotated`` already
-    unwrapped. Supported shapes are a bare scalar and ``Optional[T]`` / ``T | None``.
+    unwrapped. Supported shapes are a bare scalar, ``list[str]``, and
+    ``Optional[T]`` / ``T | None`` where ``T`` is one of those.
     """
+
+    if get_origin(resolved) is list:
+        if get_args(resolved) == (str,):
+            return list, False, str
+        raise ToolRegistrationError(
+            f"parameter {name!r}: only list[str] is supported, got {resolved!r}"
+        )
 
     args = get_args(resolved)
     if not args:
         if resolved in _SCALAR_TYPES:
-            return resolved, False
+            return resolved, False, None
         raise ToolRegistrationError(f"parameter {name!r}: unsupported annotation {resolved!r}")
 
     if NoneType not in args:
         raise ToolRegistrationError(f"parameter {name!r}: unsupported annotation {resolved!r}")
 
     non_none = [argument for argument in args if argument is not NoneType]
-    if len(non_none) == 1 and non_none[0] in _SCALAR_TYPES:
-        return non_none[0], True
+    if len(non_none) != 1:
+        raise ToolRegistrationError(f"parameter {name!r}: unsupported annotation {resolved!r}")
+    inner = non_none[0]
+    if inner in _SCALAR_TYPES:
+        return inner, True, None
+    if get_origin(inner) is list and get_args(inner) == (str,):
+        return list, True, str
     raise ToolRegistrationError(f"parameter {name!r}: unsupported annotation {resolved!r}")
 
 
@@ -119,13 +137,14 @@ def schema_from_function(function: Callable[..., str]) -> ToolSchema:
         resolved = hints.get(name)
         if resolved is None:
             raise ToolRegistrationError(f"parameter {name!r}: annotation could not be resolved")
-        inner_type, nullable = _resolve_scalar(name, resolved)
+        inner_type, nullable, element_type = _resolve_scalar(name, resolved)
         parameters.append(
             ToolParameter(
                 name=name,
                 type=inner_type,
                 required=parameter.default is inspect.Parameter.empty,
                 nullable=nullable,
+                element_type=element_type,
             )
         )
 
@@ -133,13 +152,20 @@ def schema_from_function(function: Callable[..., str]) -> ToolSchema:
 
 
 def _describe_type(parameter: ToolParameter) -> str:
-    base = parameter.type.__name__
+    if parameter.element_type is not None:
+        base = f"list[{parameter.element_type.__name__}]"
+    else:
+        base = parameter.type.__name__
     return f"{base} or None" if parameter.nullable else base
 
 
 def _matches(parameter: ToolParameter, value: object) -> bool:
     if value is None:
         return parameter.nullable
+    if parameter.element_type is not None:
+        return isinstance(value, list) and all(
+            isinstance(item, parameter.element_type) for item in value
+        )
     if parameter.type is int:
         return isinstance(value, int) and not isinstance(value, bool)
     if parameter.type is float:
