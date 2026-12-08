@@ -8,7 +8,7 @@ import pytest
 
 import coding_agent.files as files
 from coding_agent.files import PathEscapesRootError, register_file_tools
-from coding_agent.protocol import ToolCall, ToolResult
+from coding_agent.protocol import ToolCall, ToolResult, ToolResultStatus
 from coding_agent.tools import ToolRegistry
 
 
@@ -135,6 +135,7 @@ def test_read_truncates_with_a_marker(
     result = _read(registry, "f.txt")
 
     assert result.is_error is False
+    assert result.status is ToolResultStatus.TRUNCATED
     assert result.content.splitlines() == [
         "one",
         "two",

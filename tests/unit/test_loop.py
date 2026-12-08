@@ -61,6 +61,97 @@ def test_final_response_returns_result() -> None:
     model.assert_complete()
 
 
+def test_context_builder_projects_model_input_but_preserves_full_history() -> None:
+    model = ScriptedModel([ModelResponse(kind=ResponseKind.FINAL, content="done.")])
+    initial = _initial_messages()
+
+    def builder(history: tuple[Message, ...]) -> tuple[Message, ...]:
+        assert history == initial
+        return (Message(role=MessageRole.USER, content="projected task"),)
+
+    result = run(
+        model,
+        _registry(),
+        initial,
+        max_steps=1,
+        context_builder=builder,
+    )
+
+    assert model.calls == ((Message(role=MessageRole.USER, content="projected task"),),)
+    assert result.messages == initial + (
+        Message(role=MessageRole.ASSISTANT, content="done."),
+    )
+
+
+def test_context_builder_runs_before_every_model_call() -> None:
+    model = ScriptedModel(
+        [
+            ModelResponse(
+                kind=ResponseKind.TOOL_CALLS,
+                tool_calls=(ToolCall(id="call-1", name="echo", arguments={"text": "x"}),),
+            ),
+            ModelResponse(kind=ResponseKind.FINAL, content="done."),
+        ]
+    )
+    seen_lengths: list[int] = []
+
+    def builder(history: tuple[Message, ...]) -> tuple[Message, ...]:
+        seen_lengths.append(len(history))
+        return history
+
+    run(
+        model,
+        _registry(),
+        _initial_messages(),
+        max_steps=2,
+        context_builder=builder,
+    )
+
+    assert seen_lengths == [2, 4]
+
+
+def test_context_builder_error_prevents_model_call() -> None:
+    model = ScriptedModel([ModelResponse(kind=ResponseKind.FINAL, content="unused")])
+
+    def builder(_history: tuple[Message, ...]) -> tuple[Message, ...]:
+        raise RuntimeError("context failed")
+
+    with pytest.raises(RuntimeError, match="context failed"):
+        run(
+            model,
+            _registry(),
+            _initial_messages(),
+            max_steps=1,
+            context_builder=builder,
+        )
+
+    assert model.calls == ()
+    assert model.remaining_steps == 1
+
+
+def test_context_builder_invalid_projection_prevents_model_call() -> None:
+    model = ScriptedModel([ModelResponse(kind=ResponseKind.FINAL, content="unused")])
+
+    def builder(_history: tuple[Message, ...]) -> tuple[Message, ...]:
+        return (
+            Message(
+                role=MessageRole.TOOL,
+                tool_result=ToolResult(tool_call_id="orphan", content="bad"),
+            ),
+        )
+
+    with pytest.raises(ProtocolValidationError, match="unknown"):
+        run(
+            model,
+            _registry(),
+            _initial_messages(),
+            max_steps=1,
+            context_builder=builder,
+        )
+
+    assert model.calls == ()
+
+
 def test_tool_call_round_executes_and_feeds_back() -> None:
     model = ScriptedModel(
         [

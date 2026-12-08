@@ -1,7 +1,9 @@
+import hashlib
 import json
 import sys
 from pathlib import Path
 
+from coding_agent.context import FileEvidence, InstructionCandidate
 from coding_agent.eval_runner import run_evaluation
 from coding_agent.evals.results import validate_run_record
 from coding_agent.model import ModelResponse, ScriptedModel
@@ -123,6 +125,47 @@ def test_record_is_written_outside_the_agent_workspace(tmp_path: Path) -> None:
 
     document = json.loads(record_path.read_text(encoding="utf-8"))
     validate_run_record(document)
+
+
+def test_eval_runner_accepts_explicit_context_candidates(tmp_path: Path) -> None:
+    source_path = TASK_ROOT / "workspace" / "src" / "text_tools" / "slug.py"
+    content = source_path.read_text(encoding="utf-8")
+    model = ScriptedModel([ModelResponse(kind=ResponseKind.FINAL, content="done")])
+
+    run_evaluation(
+        task_contract_path=TASK_ROOT / "task.json",
+        grader_contract_path=GRADER_ROOT / "grader.json",
+        tasks_root=Path("evals/tasks"),
+        graders_root=Path("evals/graders"),
+        model=model,
+        run_root=tmp_path / "run",
+        run_id="context-run",
+        max_steps=1,
+        context_target_paths=("src/text_tools/slug.py",),
+        instruction_candidates=(
+            InstructionCandidate(
+                id="project",
+                source="AGENTS.md",
+                scope=".",
+                content="Keep changes inside the workspace.",
+            ),
+        ),
+        file_evidence=(
+            FileEvidence(
+                id="slug",
+                source="kickoff",
+                path="src/text_tools/slug.py",
+                content=content,
+                sha256=hashlib.sha256(content.encode("utf-8")).hexdigest(),
+            ),
+        ),
+    )
+
+    (model_input,) = model.calls
+    assert model_input[0].role.value == "system"
+    assert "Keep changes inside the workspace." in model_input[0].content
+    assert 'return value.strip().lower().replace(" ", "-")' in model_input[0].content
+    assert model_input[1].role.value == "user"
 
 
 def test_no_edit_fails_the_grader_and_the_overall_result(tmp_path: Path) -> None:

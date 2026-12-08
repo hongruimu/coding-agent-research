@@ -48,13 +48,22 @@
 - 最小 Bug 修复路径：`read → edit → run pytest → final → grader`；
 - 结构化运行记录保存在候选工作区之外。
 
+**上下文选择**
+
+- 从显式候选中选择与当前任务有关且仍然有效的项目指令、文件快照和工具结果；
+- 指令按可信根与作用域选择，根到叶保留来源，兄弟目录与越界候选排除；
+- 文件证据用内容摘要校验新鲜度，改动即整份作废，不用旧内容冒充现状；
+- 工具调用与结果成对保留，成功 / 失败 / 截断状态不被抹掉；
+- 每次模型调用前只投影模型输入，完整历史与轨迹保持不变。
+
 ### 还没有的（诚实声明）
 
 - 真实模型端到端成功率、外部 Benchmark 和重复运行稳定性门禁；
 - OS / 容器 / 虚拟机级沙箱，以及网络、IPC、设备、提权和资源配额隔离；
 - Windows 进程组行为、后台或交互式命令、shell 字符串、联网或包安装；
 - 整次任务总时限、SIGTERM→SIGKILL 优雅升级、异步或并发工具执行；
-- 上下文构建、历史治理、Token 预算和会话持久化。
+- 完整历史治理、Token 预算与压缩、会话持久化和任务状态追踪；
+- 语义相关性与跨文件隐式依赖召回，运行记录中的选择报告。
 
 一句话：**目前已经跑通确定性的最小 Coding 闭环，但这仍是学习与验证用工程，不是不可信多租户生产 Runtime。**
 
@@ -71,22 +80,23 @@ python -m pip install -e '.[dev]'
 pytest
 ```
 
-本成果分支预期结果：`327 passed`。
+本成果分支预期结果：`361 passed`。
 
 ## 分支说明
 
 - `main`：累积所有已公开成果的完整进度；
-- `outcome/command-execution-and-evaluation`：单独查看「命令执行、测试反馈、独立验收与运行轨迹」这一步做了什么。
+- `outcome/context-construction`：单独查看「上下文选择：指令、文件快照与工具结果的筛选」这一步做了什么；
+- `outcome/command-execution-and-evaluation`：查看上一步「命令执行、测试反馈、独立验收与运行轨迹」。
 
 ```bash
-git checkout outcome/command-execution-and-evaluation
+git checkout outcome/context-construction
 ```
 
 ## 仓库结构
 
 ```text
 coding-agent-research/
-├── src/coding_agent/       # 协议、工具、循环、文件/编辑/命令工具、评测入口
+├── src/coding_agent/       # 协议、工具、循环、上下文选择、文件/编辑/命令工具、评测入口
 ├── tests/
 │   ├── unit/               # 组件与协议测试
 │   ├── integration/        # 多组件与端到端协作测试

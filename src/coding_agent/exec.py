@@ -25,8 +25,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from coding_agent.files import resolve_within_root
-from coding_agent.protocol import ProtocolValidationError
-from coding_agent.tools import ToolRegistry
+from coding_agent.protocol import ProtocolValidationError, ToolResultStatus
+from coding_agent.tools import ToolOutput, ToolRegistry
 
 
 class CommandArgumentError(ProtocolValidationError):
@@ -245,7 +245,7 @@ def register_run_tools(
         argv: list[str],
         cwd: str | None = None,
         timeout_seconds: float | None = None,
-    ) -> str:
+    ) -> ToolOutput:
         if not argv or not argv[0].strip():
             raise CommandArgumentError(argv)
 
@@ -285,7 +285,10 @@ def register_run_tools(
             raise CommandTimeoutError(argv, timeout)
         if outcome.cancelled:
             return "command cancelled"
-        return _format_outcome(outcome)
+        content = _format_outcome(outcome)
+        if outcome.stdout_truncated or outcome.stderr_truncated:
+            return content, ToolResultStatus.TRUNCATED
+        return content
 
     registry.register("run", run_command)
 

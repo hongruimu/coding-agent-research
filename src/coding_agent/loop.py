@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
 from coding_agent.model import Model
 from coding_agent.protocol import Message, ResponseKind, validate_message_history
 from coding_agent.tools import ToolRegistry
+
+ContextBuilderFn = Callable[[tuple[Message, ...]], Sequence[Message]]
 
 
 class StopReason(StrEnum):
@@ -71,6 +73,7 @@ def run(
     *,
     max_steps: int,
     cancel: threading.Event | None = None,
+    context_builder: ContextBuilderFn | None = None,
 ) -> LoopResult:
     """Run the model-tool loop until the model returns a final answer.
 
@@ -98,7 +101,13 @@ def run(
                 max_steps=max_steps, steps=steps, messages=tuple(history)
             )
         validate_message_history(history)
-        response = model.respond(history)
+        model_messages = (
+            tuple(history)
+            if context_builder is None
+            else tuple(context_builder(tuple(history)))
+        )
+        validate_message_history(model_messages)
+        response = model.respond(model_messages)
         steps += 1
         history.append(response.to_message())
 
@@ -115,4 +124,11 @@ def run(
             history.append(registry.execute(tool_call).to_message())
 
 
-__all__ = ["LoopResult", "StepLimitExceededError", "StopReason", "TaskCancelledError", "run"]
+__all__ = [
+    "ContextBuilderFn",
+    "LoopResult",
+    "StepLimitExceededError",
+    "StopReason",
+    "TaskCancelledError",
+    "run",
+]

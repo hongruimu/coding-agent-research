@@ -12,9 +12,16 @@ import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import NoneType
-from typing import get_args, get_origin, get_type_hints
+from typing import TypeAlias, get_args, get_origin, get_type_hints
 
-from coding_agent.protocol import ProtocolValidationError, ToolCall, ToolResult
+from coding_agent.protocol import (
+    ProtocolValidationError,
+    ToolCall,
+    ToolResult,
+    ToolResultStatus,
+)
+
+ToolOutput: TypeAlias = str | tuple[str, ToolResultStatus]
 
 _SCALAR_TYPES = (str, int, float, bool)
 
@@ -67,7 +74,7 @@ class Tool:
     """A registered tool: its unique name, callable, and cached schema."""
 
     name: str
-    function: Callable[..., str]
+    function: Callable[..., ToolOutput]
     schema: ToolSchema
 
 
@@ -106,7 +113,7 @@ def _resolve_scalar(name: str, resolved: object) -> tuple[type, bool, type | Non
     raise ToolRegistrationError(f"parameter {name!r}: unsupported annotation {resolved!r}")
 
 
-def schema_from_function(function: Callable[..., str]) -> ToolSchema:
+def schema_from_function(function: Callable[..., ToolOutput]) -> ToolSchema:
     """Derive a frozen input schema from a callable's signature.
 
     This is the only place that touches ``inspect`` / ``get_type_hints``. Every
@@ -205,7 +212,7 @@ class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
 
-    def register(self, name: str, function: Callable[..., str]) -> Tool:
+    def register(self, name: str, function: Callable[..., ToolOutput]) -> Tool:
         if not isinstance(name, str) or not name.strip():
             raise ToolRegistrationError("tool name must be a non-blank string")
         if name in self._tools:
@@ -248,6 +255,14 @@ class ToolRegistry:
                 is_error=True,
             )
 
+        status = None
+        if (
+            isinstance(content, tuple)
+            and len(content) == 2
+            and isinstance(content[0], str)
+            and isinstance(content[1], ToolResultStatus)
+        ):
+            content, status = content
         if not isinstance(content, str):
             return ToolResult(
                 tool_call_id=call.id,
@@ -255,12 +270,18 @@ class ToolRegistry:
                 is_error=True,
             )
 
-        return ToolResult(tool_call_id=call.id, content=content, is_error=False)
+        return ToolResult(
+            tool_call_id=call.id,
+            content=content,
+            is_error=False,
+            status=status,
+        )
 
 
 __all__ = [
     "Tool",
     "ToolNotFoundError",
+    "ToolOutput",
     "ToolParameter",
     "ToolParameterError",
     "ToolRegistrationError",

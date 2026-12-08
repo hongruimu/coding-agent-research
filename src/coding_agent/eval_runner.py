@@ -23,6 +23,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import ModuleType
 
+from coding_agent.context import (
+    ContextBuilder,
+    FileEvidence,
+    InstructionCandidate,
+    TaskContext,
+)
 from coding_agent.edit import register_edit_tools
 from coding_agent.evals import ContractPair, load_contract_pair
 from coding_agent.evals.results import FunctionalStatus
@@ -106,6 +112,11 @@ def run_evaluation(
     budget_limits: Mapping[str, int | float | None] | None = None,
     retention_max_output_bytes: int = 8192,
     retention_max_record_bytes: int = 65536,
+    context_target_paths: tuple[str, ...] | None = None,
+    instruction_candidates: tuple[InstructionCandidate, ...] = (),
+    file_evidence: tuple[FileEvidence, ...] = (),
+    context_tool_target_paths: tuple[str, ...] = (),
+    relevant_call_ids: tuple[str, ...] = (),
 ) -> EvaluationResult:
     """Run one task end-to-end and return its record and independent verdict.
 
@@ -136,11 +147,27 @@ def run_evaluation(
 
     instruction = pair.task.instruction_path.read_text(encoding="utf-8")
     messages = [Message(role=MessageRole.USER, content=instruction)]
+    context_builder = None
+    if context_target_paths is not None:
+        context_builder = ContextBuilder(
+            task=TaskContext(root=workspace, target_paths=context_target_paths),
+            instructions=instruction_candidates,
+            file_evidence=file_evidence,
+            tool_target_paths=context_tool_target_paths,
+            relevant_call_ids=relevant_call_ids,
+        ).build
 
     started_monotonic = time.monotonic()
     started_at = datetime.now(timezone.utc)
     try:
-        loop_result = run(model, registry, messages, max_steps=max_steps, cancel=cancel)
+        loop_result = run(
+            model,
+            registry,
+            messages,
+            max_steps=max_steps,
+            cancel=cancel,
+            context_builder=context_builder,
+        )
         termination_reason = "completed"
         history = loop_result.messages
     except StepLimitExceededError as error:

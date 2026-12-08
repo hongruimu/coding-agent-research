@@ -11,6 +11,7 @@ from coding_agent.protocol import (
     ResponseKind,
     ToolCall,
     ToolResult,
+    ToolResultStatus,
     validate_message_history,
 )
 
@@ -19,13 +20,14 @@ def _call(call_id: str = "call-1", name: str = "read_file") -> ToolCall:
     return ToolCall(id=call_id, name=name, arguments={"path": "README.md"})
 
 
-def test_protocol_v1_freezes_the_four_structure_fields() -> None:
-    assert CORE_PROTOCOL_VERSION == "coding-agent/core-protocol-v1"
+def test_protocol_v2_freezes_the_structure_fields() -> None:
+    assert CORE_PROTOCOL_VERSION == "coding-agent/core-protocol-v2"
     assert [field.name for field in fields(ToolCall)] == ["id", "name", "arguments"]
     assert [field.name for field in fields(ToolResult)] == [
         "tool_call_id",
         "content",
         "is_error",
+        "status",
     ]
     assert [field.name for field in fields(ModelResponse)] == [
         "kind",
@@ -77,7 +79,42 @@ def test_tool_result_preserves_empty_and_error_outputs() -> None:
     assert empty.content == ""
     assert empty.is_error is False
     assert failed.is_error is True
+    assert empty.status is ToolResultStatus.SUCCESS
+    assert failed.status is ToolResultStatus.ERROR
     assert failed.to_message() == Message(role=MessageRole.TOOL, tool_result=failed)
+
+
+def test_tool_result_preserves_explicit_truncated_status() -> None:
+    result = ToolResult(
+        tool_call_id="call-1",
+        content="partial output",
+        status=ToolResultStatus.TRUNCATED,
+    )
+
+    assert result.is_error is False
+    assert result.status is ToolResultStatus.TRUNCATED
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"tool_call_id": "call-1", "content": "ok", "status": "success"},
+        {
+            "tool_call_id": "call-1",
+            "content": "partial",
+            "is_error": True,
+            "status": ToolResultStatus.TRUNCATED,
+        },
+        {
+            "tool_call_id": "call-1",
+            "content": "failed",
+            "status": ToolResultStatus.ERROR,
+        },
+    ],
+)
+def test_tool_result_rejects_invalid_or_conflicting_status(kwargs: dict[str, object]) -> None:
+    with pytest.raises(ProtocolValidationError, match="status"):
+        ToolResult(**kwargs)
 
 
 @pytest.mark.parametrize(

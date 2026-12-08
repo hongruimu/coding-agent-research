@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 
-CORE_PROTOCOL_VERSION = "coding-agent/core-protocol-v1"
+CORE_PROTOCOL_VERSION = "coding-agent/core-protocol-v2"
 
 
 class ProtocolValidationError(ValueError):
@@ -25,6 +25,14 @@ class MessageRole(StrEnum):
 class ResponseKind(StrEnum):
     FINAL = "final"
     TOOL_CALLS = "tool_calls"
+
+
+class ToolResultStatus(StrEnum):
+    """Whether a tool result is complete, failed, or observably incomplete."""
+
+    SUCCESS = "success"
+    ERROR = "error"
+    TRUNCATED = "truncated"
 
 
 def _require_non_blank(value: object, field_name: str) -> None:
@@ -70,6 +78,7 @@ class ToolResult:
     tool_call_id: str
     content: str
     is_error: bool = False
+    status: ToolResultStatus | None = None
 
     def __post_init__(self) -> None:
         _require_non_blank(self.tool_call_id, "tool_call_id")
@@ -77,6 +86,16 @@ class ToolResult:
             raise ProtocolValidationError("content must be a string")
         if not isinstance(self.is_error, bool):
             raise ProtocolValidationError("is_error must be a boolean")
+        if self.status is not None and not isinstance(self.status, ToolResultStatus):
+            raise ProtocolValidationError("status must be a ToolResultStatus or None")
+
+        expected_status = ToolResultStatus.ERROR if self.is_error else ToolResultStatus.SUCCESS
+        normalized_status = expected_status if self.status is None else self.status
+        if self.is_error and normalized_status is not ToolResultStatus.ERROR:
+            raise ProtocolValidationError("status conflicts with is_error=True")
+        if not self.is_error and normalized_status is ToolResultStatus.ERROR:
+            raise ProtocolValidationError("status conflicts with is_error=False")
+        object.__setattr__(self, "status", normalized_status)
 
     def to_message(self) -> Message:
         """Convert this result to the tool message used by the next model call."""
@@ -203,5 +222,6 @@ __all__ = [
     "ResponseKind",
     "ToolCall",
     "ToolResult",
+    "ToolResultStatus",
     "validate_message_history",
 ]

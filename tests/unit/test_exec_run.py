@@ -7,7 +7,7 @@ import pytest
 
 from coding_agent.exec import CommandArgumentError, CommandLog, register_run_tools
 from coding_agent.files import PathEscapesRootError
-from coding_agent.protocol import ToolCall
+from coding_agent.protocol import ToolCall, ToolResultStatus
 from coding_agent.tools import ToolParameterError, ToolRegistry
 
 
@@ -87,6 +87,7 @@ def test_run_truncates_stdout_with_marker(tmp_path: Path) -> None:
     )
 
     assert result.is_error is False
+    assert result.status is ToolResultStatus.TRUNCATED
     assert "[truncated: stdout stored 1000 of 100000 bytes]" in result.content
 
     (outcome,) = list(log)
@@ -103,6 +104,7 @@ def test_run_truncates_stderr_with_marker(tmp_path: Path) -> None:
     )
 
     assert result.is_error is False
+    assert result.status is ToolResultStatus.TRUNCATED
     assert "[truncated: stderr stored 1000 of 100000 bytes]" in result.content
 
     (outcome,) = list(log)

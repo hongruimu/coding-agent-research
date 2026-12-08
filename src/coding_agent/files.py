@@ -11,8 +11,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from coding_agent.protocol import ProtocolValidationError
-from coding_agent.tools import ToolRegistry
+from coding_agent.protocol import ProtocolValidationError, ToolResultStatus
+from coding_agent.tools import ToolOutput, ToolRegistry
 
 
 class PathEscapesRootError(ProtocolValidationError):
@@ -42,12 +42,15 @@ def resolve_within_root(root: Path, rel_path: str) -> Path:
 MAX_OUTPUT_LINES = 2000
 
 
-def _truncate(items: list[str], *, limit: int, unit: str) -> str:
+def _truncate(items: list[str], *, limit: int, unit: str) -> ToolOutput:
     total = len(items)
     if total <= limit:
         return "\n".join(items)
     shown = "\n".join(items[:limit])
-    return f"{shown}\n[truncated: showing {limit} of {total} {unit}]"
+    return (
+        f"{shown}\n[truncated: showing {limit} of {total} {unit}]",
+        ToolResultStatus.TRUNCATED,
+    )
 
 
 def register_file_tools(registry: ToolRegistry, root: str | Path) -> None:
@@ -59,7 +62,7 @@ def register_file_tools(registry: ToolRegistry, root: str | Path) -> None:
 
     resolved_root = Path(root).resolve()
 
-    def list_directory(path: str = ".") -> str:
+    def list_directory(path: str = ".") -> ToolOutput:
         target = resolve_within_root(resolved_root, path)
         if not target.exists():
             raise FileNotFoundError(f"no such directory: {path!r}")
@@ -79,7 +82,7 @@ def register_file_tools(registry: ToolRegistry, root: str | Path) -> None:
         path: str,
         start_line: int | None = None,
         end_line: int | None = None,
-    ) -> str:
+    ) -> ToolOutput:
         target = resolve_within_root(resolved_root, path)
         if not target.exists():
             raise FileNotFoundError(f"no such file: {path!r}")
@@ -105,7 +108,7 @@ def register_file_tools(registry: ToolRegistry, root: str | Path) -> None:
 
         return _truncate(lines[start - 1 : end], limit=MAX_OUTPUT_LINES, unit="lines")
 
-    def search_files(keyword: str, path: str = ".") -> str:
+    def search_files(keyword: str, path: str = ".") -> ToolOutput:
         target = resolve_within_root(resolved_root, path)
         if not target.exists():
             raise FileNotFoundError(f"no such directory: {path!r}")
